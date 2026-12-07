@@ -37,7 +37,7 @@ El simulador técnico usa la clave de demostración `demo-fila-2026`. En este mo
 | Capa | Implementación |
 |---|---|
 | PWA paciente | HTML5 + CSS + JavaScript modular (responsive, instalable) |
-| Offline | Service Worker + IndexedDB (sólo pase ya emitido) |
+| Offline | Service Worker para recargar la PWA, IndexedDB para el pase emitido y almacenamiento de sesión para el borrador y envío pendiente del pre-registro |
 | QR | SVG local de QR versión 4-L; contenido firmado HMAC-SHA256 en el backend |
 | REST | Node.js HTTP nativo, rutas `/api/*` |
 | Tiempo real | WebSocket Gateway `/ws/queues` con eventos individuales autenticados |

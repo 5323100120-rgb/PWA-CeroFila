@@ -32,6 +32,33 @@ const ico={
 const icon=(name,size=19)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ico[name]||ico.info}</svg>`;
 const navItems=[['inicio','Inicio','home'],['registro','Pre-registro','user'],['triaje','Cuestionario','clipboard'],['turno','Mi turno','ticket'],['ayuda','Ayuda','help']];
 const state={online:navigator.onLine,patient:null,triage:null,turn:null,offlineTurn:null,loading:true,busy:false,socket:null,socketConnected:false,adminKey:'',adminTurns:null,adminVerified:null};
+const registrationKey='filacero-registration';
+let draft={fields:{},document:null,pending:null};
+let savingFile=false, sendingRegistration=false, registrationRetry, storageFailed=false;
+try{draft=JSON.parse(sessionStorage.getItem(registrationKey))??draft;}catch{storageFailed=true;}
+
+function saveDraft(){
+  try{
+    sessionStorage.setItem(registrationKey,JSON.stringify(draft));
+    storageFailed=false;
+  }catch{storageFailed=true;}
+  updateRegistrationForm();
+}
+function updateRegistrationForm(){
+  const form=$('#register-form');
+  if(!form)return;
+  const locked=!!draft.pending||sendingRegistration;
+  form.querySelectorAll('input,select').forEach(field=>{field.disabled=locked||(savingFile&&field.type==='file');});
+  form.querySelector('[type="submit"]').disabled=locked||savingFile;
+  form.querySelector('#registration-label').textContent=state.online?'Continuar al cuestionario':'Guardar y enviar al reconectar';
+  form.querySelector('#registration-status').textContent=sendingRegistration?'Enviando pre-registro…':
+    storageFailed?'El navegador no pudo guardar los cambios para una recarga.':
+    draft.pending?'Pre-registro pendiente. Se enviará automáticamente cuando el servidor esté disponible.':'';
+  form.querySelector('#registration-file').textContent=draft.document?.name||'';
+  const remove=form.querySelector('#registration-remove-file');
+  remove.hidden=!draft.document;
+  remove.disabled=locked||savingFile;
+}
 function route(){return location.hash.replace(/^#\/?/,'')||'inicio';}
 function toast(message,type='success'){
   const area=$('#toast-region');const box=document.createElement('div');box.className='toast '+type;
@@ -51,7 +78,7 @@ function layout(content){
     <div class="sidebar-bottom"><div class="help-mini"><span class="mini-icon">${icon('help')}</span><strong>¿Necesitas ayuda?</strong><p>Consulta cómo obtener y mostrar tu turno digital.</p><a class="text-link" href="#/ayuda">Ver preguntas frecuentes →</a></div><div class="side-foot">FilaCero · Prototipo académico<br/>v0.4.0 · Uso demostrativo</div></div>
     </aside><div class="main-area"><header class="topbar"><div class="crumb">Plataforma del paciente <span>/</span> <strong>${title}</strong></div><div class="top-right"><span class="mode-indicator"><i class="dot ${state.online?'':'off'}"></i>${state.online?'Con conexión':'Sin conexión'}</span><span class="avatar">${state.patient?escapeHTML(state.patient.fullName.slice(0,1).toUpperCase()):icon('user',17)}</span></div></header>
     <header class="mobile-top"><a class="logo" href="#/inicio"><span class="logo-icon">F<small>+</small></span><span>Fila<strong>Cero</strong></span></a><span class="mode-indicator"><i class="dot ${state.online?'':'off'}"></i>${state.online?'En línea':'Sin conexión'}</span></header>
-    ${state.online?'':'<div class="offline-banner">Sin internet · Puedes consultar tu QR guardado; los estados no se actualizan.</div>'}
+    ${state.online?'':'<div class="offline-banner">Sin internet · Puedes guardar tu pre-registro y consultar tu QR guardado.</div>'}
     <main class="content" id="main-content">${content}</main></div><nav class="mobile-nav" aria-label="Navegación móvil">${mobile}</nav></div>`;
 }
 function header(eyebrow,title,subtitle){return `<div class="eyebrow">${eyebrow}</div><h1 class="page-title">${title}</h1><p class="page-subtitle">${subtitle}</p>`;}
@@ -72,17 +99,17 @@ function home(){
 }
 function registration(){
   if(state.turn)return `${header('PASO 01','Pre-registro completo','Tu información inicial ya fue enviada.')}<div style="margin-top:24px">${empty('check','Ya tienes un turno asignado','Puedes consultar tu código QR y el estado actual de tu turno.','Ver mi turno','#/turno')}</div>`;
-  if(state.patient)return `${header('PASO 01','¡Registro completado!','Ahora puedes continuar con el cuestionario inicial.')}<div class="form-layout"><div>${empty('check',`Bienvenido, ${escapeHTML(state.patient.fullName.split(' ')[0])}`,`Tu pre-registro en ${escapeHTML(state.patient.clinic)} está completo. Ya puedes responder las preguntas iniciales.`, 'Continuar al triaje','#/triaje')}</div><div class="context-side"><div class="side-footnote"><h3>Tu información está protegida</h3><p>Los identificadores no se guardan en el almacenamiento offline del dispositivo.</p></div></div></div>`;
+  if(state.patient)return `${header('PASO 01','¡Registro completado!','Ahora puedes continuar con el cuestionario inicial.')}<div class="form-layout"><div>${empty('check',`Bienvenido, ${escapeHTML(state.patient.fullName.split(' ')[0])}`,`Tu pre-registro en ${escapeHTML(state.patient.clinic)} está completo. Ya puedes responder las preguntas iniciales.`, 'Continuar al triaje','#/triaje')}</div><div class="context-side"><div class="side-footnote"><h3>Pre-registro enviado</h3><p>El borrador se elimina de esta pestaña al confirmar el envío.</p></div></div></div>`;
   return `${header('PASO 01 · PRE-REGISTRO','Comencemos con tus datos','Completa el siguiente formulario para registrar tu información antes de acudir a la clínica.')}
-    <div class="form-layout"><div class="form-panel"><h2 class="panel-title">Información del paciente</h2><p class="panel-subtitle">Los campos marcados con * son obligatorios. Usa datos ficticios en esta demostración.</p>
+    <div class="form-layout"><div class="form-panel"><h2 class="panel-title">Información del paciente</h2><p class="panel-subtitle">Los campos con * son obligatorios. El borrador se guarda en esta pestaña. Usa datos ficticios en esta demostración.</p>
       <form id="register-form"><div class="field-grid"><div class="field full"><label for="fullName">Nombre completo *</label><input id="fullName" name="fullName" placeholder="Nombre y apellidos" required minlength="5" autocomplete="name" maxlength="110"/></div>
       <div class="field"><label for="curp">CURP</label><input id="curp" name="curp" maxlength="18" autocomplete="off" placeholder="18 caracteres" style="text-transform:uppercase"/><small>Al menos CURP o NSS es obligatorio.</small></div>
       <div class="field"><label for="nss">Número de Seguridad Social</label><input id="nss" name="nss" maxlength="11" inputmode="numeric" placeholder="11 dígitos"/><small>Se valida el formato.</small></div>
       <div class="field"><label for="phone">Teléfono (opcional)</label><input id="phone" name="phone" maxlength="10" inputmode="tel" placeholder="10 dígitos" autocomplete="tel"/></div>
       <div class="field"><label for="clinic">Unidad médica *</label><select id="clinic" name="clinic" required><option value="">Selecciona una opción</option><option>Clínica Centro</option><option>Unidad Norte</option><option>Unidad Sur</option></select></div>
-      <div class="field full"><label for="document">Documento de identidad (opcional)</label><div class="file-box"><input type="file" id="document" name="document" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"/><span>PDF, JPG o PNG, máximo 1 MB.</span></div></div></div>
+      <div class="field full"><label for="document">Documento de identidad (opcional)</label><div class="file-box"><input type="file" id="document" name="document" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"/><span>PDF, JPG o PNG, máximo 1 MB.</span><span id="registration-file"></span><button type="button" id="registration-remove-file" hidden>Quitar documento</button></div></div></div>
       <div class="divider"></div>${notice('Por seguridad, no ingreses CURP, NSS o documentos reales aquí. El uso clínico requiere políticas de privacidad y autorización institucional.','warning')}
-      <div class="form-footer"><button type="submit" class="btn btn-primary" ${!state.online?'disabled':''}>Continuar al cuestionario ${icon('arrow')}</button></div></form></div>
+      <p id="registration-status" role="status"></p><div class="form-footer"><button type="submit" class="btn btn-primary"><span id="registration-label">Continuar al cuestionario</span> ${icon('arrow')}</button></div></form></div>
     <aside class="context-side"><div class="side-card"><h3>¿Qué necesitas?</h3><div class="bullet"><span class="bullet-icon">${icon('check',14)}</span><p>Tu nombre y al menos un identificador válido.</p></div><div class="bullet"><span class="bullet-icon">${icon('check',14)}</span><p>Seleccionar la clínica donde deseas atención.</p></div><div class="bullet"><span class="bullet-icon">${icon('check',14)}</span><p>Documento opcional para el pre-registro.</p></div></div><div class="side-footnote"><h3>¿Por qué hacerlo antes?</h3><p>El pre-registro ayuda a reducir trámites en ventanilla. La validación final depende del personal autorizado.</p></div></aside></div>`;
 }
 const questions=[
@@ -114,7 +141,16 @@ function triage(){
 function statusColor(turn){return turn?.priorityColor==='rojo'?'rojo':turn?.status==='Llamado a consultorio'?'ambar':turn?.priorityColor==='ambar'?'ambar':'';}
 function ticket(){
   const t=availableTicket();
-  if(!t){const target=state.triage?'#/turno':state.patient?'#/triaje':'#/registro';return `${header('PASO 03','Tu turno virtual','La ficha QR aparecerá aquí una vez que completes el proceso.')}<div style="margin-top:25px">${empty('ticket',state.triage?'¡Ya casi terminamos!':'Aún no tienes un turno',state.triage?'Tu cuestionario está listo. Presiona el botón para emitir tu turno digital.':'Completa los pasos previos para recibir tu pase digital.',state.triage?'Generar turno digital':state.patient?'Ir al cuestionario':'Empezar pre-registro',target)}</div>${state.triage?`<div style="max-width:420px;margin:20px auto"><button class="btn btn-primary btn-wide" data-action="issue-ticket" ${!state.online?'disabled':''}>Generar mi turno QR ${icon('arrow')}</button></div>`:''}`;}
+  if(!t && state.triage) return `${header('PASO 03','Tu turno virtual','Selecciona un horario para agendar una cita o deja el campo vacío para generar un turno de fila.')}
+    <form id="issue-ticket-form" class="card">
+      <label for="scheduled-at">Fecha y hora de la cita (hora local del dispositivo)</label>
+      <input type="datetime-local" id="scheduled-at" name="scheduledAt" />
+      <button type="submit" class="btn btn-primary" ${!state.online?'disabled':''}>Generar mi turno QR ${icon('arrow')}</button>
+    </form>`;
+  if(!t)return `${header('PASO 03','Tu turno virtual','La ficha QR aparecerá aquí una vez que completes el proceso.')}<div style="margin-top:25px">${empty('ticket','Aún no tienes un turno','Completa los pasos previos para recibir tu pase digital.',state.patient?'Ir al cuestionario':'Empezar pre-registro',state.patient?'#/triaje':'#/registro')}</div>`;
+  const appointmentTime=t.scheduledAt ? new Date(t.scheduledAt).toLocaleString('es-MX',{dateStyle:'medium',timeStyle:'short'}) : '';
+  if(t.status==='Cancelado')return `${header('TU PASE DIGITAL','Cita cancelada','Pasó la fecha y hora de tu cita.')}
+    <div class="card"><p>Folio <strong>${escapeHTML(t.code)}</strong></p><p>Horario de la cita <strong>${escapeHTML(appointmentTime)}</strong></p></div>`;
   const offline=!state.online || (!state.turn && !!state.offlineTurn);
   const svg=t.qrSvg||qrSvg(t.qrPayload);
   return `${header('TU PASE DIGITAL','Este es tu turno','Muestra este código QR al personal autorizado cuando te lo soliciten. Puedes volver a consultarlo desde este dispositivo.')}
@@ -122,6 +158,7 @@ function ticket(){
     <div class="ticket-layout"><div class="ticket-pass"><div class="pass-top"><div class="pass-logo"><span>F+</span> FILACERO</div><div class="pass-desc">TU NÚMERO DE TURNO</div><div class="pass-number">${escapeHTML(t.code)}</div><div class="pill ${statusColor(t)}">${icon('clock',13)} ${escapeHTML(t.status)}</div></div><div class="pass-divider"></div><div class="pass-qr" id="ticket-svg">${svg}</div><div class="pass-bottom"><p>Presenta este código en recepción.<br/>No lo compartas con otras personas.</p></div><div class="pass-bar">${icon('shield',14)}&nbsp; QR verificable emitido por el servidor</div></div>
     <div class="context-side"><div class="card"><div class="card-top"><h3>Estado de tu atención</h3><span class="pill ${offline?'muted':''}"><i class="dot ${offline?'off':''}"></i>${offline?'Guardado offline':state.socketConnected?'En vivo':'Última consulta'}</span></div>
       <div class="status-row"><div><span class="status-label">Estado actual</span><div class="status-value">${escapeHTML(t.status)}</div></div><div class="step-icon">${icon(t.status==='Llamado a consultorio'?'bell':'clock',19)}</div></div>
+      ${appointmentTime?`<p>Fecha y hora de la cita <strong>${escapeHTML(appointmentTime)}</strong></p>`:''}
       <div class="ticket-meta"><div><span>Unidad médica</span><strong>${escapeHTML(t.clinic)}</strong></div><div><span>Consultorio</span><strong>${escapeHTML(t.room||'Por asignar')}</strong></div><div><span>Turnos anteriores*</span><strong>${offline?'Sin actualización':escapeHTML(String(t.queueAhead??'—'))}</strong></div><div><span>Fecha de emisión</span><strong>${escapeHTML(new Date(t.createdAt).toLocaleDateString('es-MX',{day:'2-digit',month:'short',year:'numeric'}))}</strong></div></div>
       ${offline?notice('Mostrando el QR y el último estado guardado. Necesitas internet para recibir cambios de la fila.','warning'):notice('Las novedades de tu turno se reciben automáticamente cuando la conexión WebSocket está disponible.','info')}
       <div class="status-actions" style="margin-top:19px"><button class="btn btn-primary" data-action="refresh-ticket" ${offline?'disabled':''}>${icon('refresh')} Actualizar</button><button class="btn btn-outline" data-action="download-qr">${icon('download')} Guardar QR</button></div>
@@ -130,14 +167,14 @@ function ticket(){
 }
 function help(){return `${header('CENTRO DE AYUDA','Estamos para orientarte','Respuestas breves a las preguntas más frecuentes sobre FilaCero.')}
   <div class="service-list"><div class="service-row"><span class="step-icon">${icon('phone')}</span><div><strong>¿Necesito instalar la aplicación?</strong><p>No. FilaCero funciona directamente en el navegador. En dispositivos compatibles puedes elegir “Agregar a la pantalla de inicio” para instalarla como PWA.</p></div></div>
-    <div class="service-row"><span class="step-icon">${icon('wifiOff')}</span><div><strong>¿Puedo mostrar mi QR sin internet?</strong><p>Sí. Primero debes generar el QR mientras estés conectado y abrir la PWA para que el Service Worker conserve los recursos. IndexedDB guarda el pase en este dispositivo. El registro, los nuevos turnos y las actualizaciones requieren internet.</p></div></div>
+    <div class="service-row"><span class="step-icon">${icon('wifiOff')}</span><div><strong>¿Puedo mostrar mi QR sin internet?</strong><p>Sí. Primero debes generar el QR mientras estés conectado y abrir la PWA para que el Service Worker conserve los recursos. IndexedDB guarda el pase en este dispositivo. Puedes dejar el pre-registro pendiente para enviarlo al reconectar. Los turnos nuevos y las actualizaciones requieren internet.</p></div></div>
     <div class="service-row"><span class="step-icon">${icon('bell')}</span><div><strong>¿Cómo sabré cuando sea mi turno?</strong><p>Con internet, FilaCero escucha cambios del servidor mediante WebSockets. Puede mostrar una alerta y vibrar cuando tu turno sea llamado, según soporte y permisos del dispositivo.</p></div></div>
     <div class="service-row"><span class="step-icon">${icon('heart')}</span><div><strong>¿El cuestionario diagnostica enfermedades?</strong><p>No. Las reglas del prototipo aún no están aprobadas clínicamente. Ante una urgencia, busca atención médica inmediata sin esperar el pase digital.</p></div></div>
     <div class="service-row"><span class="step-icon">${icon('lock')}</span><div><strong>¿Se pueden usar datos reales?</strong><p>No en esta demostración. Para desplegarlo en una clínica se deben aprobar la protección, conservación y control de acceso a los datos de pacientes, entre otros requisitos.</p></div></div></div>
     <div style="margin-top:20px">${notice('Para comprobar el escenario de integración con un panel externo puedes abrir el <a href="#/admin" style="text-decoration:underline;font-weight:800">panel técnico de pruebas</a>. No forma parte del alcance móvil final.','info')}</div>`;}
 function admin(){
   let list='';
-  if(state.adminTurns){list=state.adminTurns.length?`<div class="admin-table card" style="padding:0"><table><thead><tr><th>Folio</th><th>Paciente ficticio</th><th>Clínica</th><th>Prioridad demo</th><th>Estado</th><th>Actualizar</th></tr></thead><tbody>${state.adminTurns.map(t=>`<tr><td><strong>${escapeHTML(t.code)}</strong></td><td>${escapeHTML(t.fullName)}</td><td>${escapeHTML(t.clinic)}</td><td><span class="pill ${escapeHTML(t.priorityColor)}">${escapeHTML(t.priority)}</span></td><td>${escapeHTML(t.status)}</td><td><form data-action="admin-update" data-id="${escapeHTML(t.id)}" class="admin-update"><select class="admin-control" name="status">${['En espera','Llamado a consultorio','En atención','Atendido'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select><input class="admin-control" name="room" placeholder="Consultorio 3" value="${escapeHTML(t.room||'')}"/><button type="submit" class="btn btn-primary">Guardar</button></form></td></tr>`).join('')}</tbody></table></div>`:empty('ticket','Aún no hay turnos','Genera un turno desde la vista del paciente para simular cambios.','Inicio','#/inicio');}
+  if(state.adminTurns){list=state.adminTurns.length?`<div class="admin-table card" style="padding:0"><table><thead><tr><th>Folio</th><th>Paciente ficticio</th><th>Clínica</th><th>Prioridad demo</th><th>Estado</th><th>Actualizar</th></tr></thead><tbody>${state.adminTurns.map(t=>`<tr><td><strong>${escapeHTML(t.code)}</strong></td><td>${escapeHTML(t.fullName)}</td><td>${escapeHTML(t.clinic)}</td><td><span class="pill ${escapeHTML(t.priorityColor)}">${escapeHTML(t.priority)}</span></td><td>${escapeHTML(t.status)}</td><td>${t.status==='Cancelado'?'?':`<form data-action="admin-update" data-id="${escapeHTML(t.id)}" class="admin-update"><select class="admin-control" name="status">${['En espera','Llamado a consultorio','En atención','Atendido'].map(s=>`<option ${s===t.status?'selected':''}>${s}</option>`).join('')}</select><input class="admin-control" name="room" placeholder="Consultorio 3" value="${escapeHTML(t.room||'')}"/><button type="submit" class="btn btn-primary">Guardar</button></form>`}</td></tr>`).join('')}</tbody></table></div>`:empty('ticket','Aún no hay turnos','Genera un turno desde la vista del paciente para simular cambios.','Inicio','#/inicio');}
   return `${header('PANEL TÉCNICO · EXTERNO AL ALCANCE','Simulador de recepción','Esta consola sirve únicamente para demostrar la integración REST, WebSocket y verificación de códigos QR del proyecto.')}
     <div style="margin:22px 0">${notice('Simulación de uso académico. No es un panel clínico de producción. Para producción se requieren autenticación por roles, auditoría, revisión de seguridad y validación institucional.','warning')}</div>
     <div class="card"><h3>Acceso del personal de pruebas</h3><p>Introduce la clave ADMIN_DEMO_KEY configurada en el servidor. En modo demostración, el valor predeterminado es <code>demo-fila-2026</code>.</p><form id="admin-login" style="display:flex;gap:10px;max-width:540px;flex-wrap:wrap"><input class="admin-control" name="key" type="password" style="flex:1;min-width:200px" placeholder="Clave de prueba" required autocomplete="off"/><button type="submit" class="btn btn-primary">Abrir consola</button></form></div>
@@ -147,12 +184,20 @@ function admin(){
 function render(){
   const page=route();const view={inicio:home,registro:registration,triaje:triage,turno:ticket,ayuda:help,admin:admin}[page]||home;
   $('#app').innerHTML=layout(view());
+  const form=$('#register-form');
+  if(form){
+    for(const [name,value] of Object.entries(draft.fields)){
+      const field=form.elements.namedItem(name);
+      if(field&&field.type!=='file')field.value=value;
+    }
+    updateRegistrationForm();
+  }
   document.title=`${{inicio:'Inicio',registro:'Pre-registro',triaje:'Cuestionario',turno:'Mi turno',ayuda:'Ayuda',admin:'Consola'}[page]||'Inicio'} · FilaCero`;
 }
 async function api(url,options={}){
   const res=await fetch(url,{credentials:'same-origin',...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});
   let body;try{body=await res.json();}catch{body={};}
-  if(!res.ok){const e=new Error(body.error||`Error HTTP ${res.status}`);e.fields=body.fields;throw e;}return body;
+  if(!res.ok){const e=new Error(body.error||`Error HTTP ${res.status}`);e.fields=body.fields;e.status=res.status;throw e;}return body;
 }
 async function persistTicket(turn){
   if(!turn||!turn.qrPayload)return;
@@ -161,7 +206,10 @@ async function persistTicket(turn){
 }
 async function refreshMe(){
   if(!navigator.onLine)return;
-  const data=await api('/api/me');state.patient=data.patient;state.triage=data.triage;
+  const previousPatient=state.patient;
+  const data=await api('/api/me');
+  if(draft.pending||state.patient!==previousPatient)return;
+  state.patient=data.patient;state.triage=data.triage;
   state.turn=data.turn||null;
   if(state.turn)await persistTicket(state.turn);
   connectSocket();render();
@@ -186,18 +234,78 @@ function connectSocket(){
     ws.onerror=()=>{ws.close();};
   }catch(e){console.warn('WebSocket no disponible:',e);}
 }
-async function registerSubmit(form){
-  const data=Object.fromEntries(new FormData(form).entries());
-  const file=data.document;delete data.document;
-  if(!data.curp&&!data.nss){toast('Agrega CURP o NSS para continuar.','danger');return;}
-  if(file&&file.size){
-    if(file.size>1_048_576){toast('El archivo excede 1 MB.','danger');return;}
+function saveRegistrationFields(form){
+  const fields=new FormData(form);
+  fields.delete('document');
+  draft.fields=Object.fromEntries(fields);
+  saveDraft();
+}
+async function saveRegistrationFile(field){
+  const file=field.files[0];
+  if(!file||savingFile||draft.pending)return;
+  savingFile=true;
+  updateRegistrationForm();
+  try{
+    if(file.size>1_048_576)throw new Error('El archivo excede 1 MB.');
     const buffer=new Uint8Array(await file.arrayBuffer());let encoded='';
     for(let i=0;i<buffer.length;i+=32768)encoded+=String.fromCharCode(...buffer.subarray(i,i+32768));
-    data.document={name:file.name,mime:file.type,dataBase64:btoa(encoded)};
+    draft.document={name:file.name,mime:file.type,dataBase64:btoa(encoded)};
+    saveDraft();
+  }catch(error){
+    toast(error.message,'danger');
+  }finally{
+    field.value='';
+    savingFile=false;
+    updateRegistrationForm();
   }
-  const result=await api('/api/register',{method:'POST',body:JSON.stringify(data)});
-  state.patient=result.patient;state.triage=null;state.turn=null;state.offlineTurn=null;try{await deleteOfflineTicket();}catch{}toast('¡Pre-registro completado!');location.hash='#/triaje';render();
+}
+async function registerSubmit(form){
+  if(draft.pending||savingFile)return;
+  saveRegistrationFields(form);
+  if(!draft.fields.curp.trim()&&!draft.fields.nss.trim()){
+    toast('Agrega CURP o NSS para continuar.','danger');
+    return;
+  }
+  draft.pending=Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+  saveDraft();
+  await syncRegistration();
+}
+async function syncRegistration(){
+  if(!draft.pending||sendingRegistration||!navigator.onLine)return;
+  clearTimeout(registrationRetry);
+  sendingRegistration=true;
+  updateRegistrationForm();
+  try{
+    const data={...draft.fields,...(draft.document?{document:draft.document}:{})};
+    const result=await api('/api/register',{
+      method:'POST',
+      headers:{'Idempotency-Key':draft.pending},
+      body:JSON.stringify(data),
+      signal:AbortSignal.timeout(20_000)
+    });
+    if(!result.patient)throw new Error('Respuesta de registro incompleta.');
+    draft={fields:{},document:null,pending:null};
+    try{sessionStorage.removeItem(registrationKey);}catch{}
+    state.patient=result.patient;
+    state.triage=null;
+    state.turn=null;
+    state.offlineTurn=null;
+    try{await deleteOfflineTicket();}catch{}
+    toast('¡Pre-registro completado!');
+    if(route()==='registro')location.hash='#/triaje';
+    render();
+  }catch(error){
+    if(!error.status||error.status>=500||error.status===429){
+      registrationRetry=setTimeout(syncRegistration,error.status===429?60_000:10_000);
+    }else{
+      draft.pending=null;
+      saveDraft();
+      toast(error.message,'danger');
+    }
+  }finally{
+    sendingRegistration=false;
+    updateRegistrationForm();
+  }
 }
 async function triageSubmit(form){
   const values=new FormData(form);
@@ -208,8 +316,10 @@ async function triageSubmit(form){
   toast(data.triage.color==='rojo'?'Aviso de urgencia: busca atención inmediata.':'Cuestionario registrado.',data.triage.color==='rojo'?'danger':'success');
   $('#main-content')?.scrollIntoView({behavior:'smooth'});
 }
-async function issueTurn(){
-  const data=await api('/api/turns',{method:'POST',body:'{}'});state.turn=data.turn;
+async function issueTurn(form){
+  const localTime=new FormData(form).get('scheduledAt');
+  const scheduledAt=localTime ? new Date(localTime).toISOString() : null;
+  const data=await api('/api/turns',{method:'POST',body:JSON.stringify({scheduledAt})});state.turn=data.turn;
   await persistTicket(state.turn);toast('Tu turno QR se generó correctamente.');connectSocket();render();
 }
 async function refreshTicket(){
@@ -226,17 +336,30 @@ async function verifyQr(form){const qrPayload=new FormData(form).get('qrPayload'
 async function runButton(button){
   if(state.busy)return;state.busy=true;button.disabled=true;
   try{
-    switch(button.dataset.action){case 'issue-ticket':await issueTurn();break;case 'refresh-ticket':await refreshTicket();break;case 'download-qr':downloadQr();break;case 'refresh-admin':await loadAdmin();break;}
+    switch(button.dataset.action){case 'refresh-ticket':await refreshTicket();break;case 'download-qr':downloadQr();break;case 'refresh-admin':await loadAdmin();break;}
   }catch(e){toast(e.message,'danger');}finally{state.busy=false;button.disabled=false;}
 }
 document.addEventListener('click',event=>{const b=event.target.closest('button[data-action]');if(b)runButton(b);});
+document.addEventListener('input',event=>{
+  if(event.target.form?.id==='register-form'&&event.target.type!=='file')saveRegistrationFields(event.target.form);
+});
+document.addEventListener('change',event=>{
+  if(event.target.id==='document')void saveRegistrationFile(event.target);
+});
+document.addEventListener('click',event=>{
+  if(event.target.id!=='registration-remove-file')return;
+  draft.document=null;
+  saveDraft();
+});
 document.addEventListener('submit',async event=>{
-  const form=event.target;if(!form.matches('#register-form,#triage-form,#admin-login,#verify-form,form[data-action="admin-update"]'))return;
-  event.preventDefault();if(state.busy)return;
+  const form=event.target;if(!form.matches('#register-form,#triage-form,#issue-ticket-form,#admin-login,#verify-form,form[data-action="admin-update"]'))return;
+  event.preventDefault();
+  if(form.id==='register-form'){await registerSubmit(form);return;}
+  if(state.busy)return;
   const submit=form.querySelector('[type="submit"]');state.busy=true;if(submit)submit.disabled=true;
   try{
-    if(form.id==='register-form')await registerSubmit(form);
     if(form.id==='triage-form')await triageSubmit(form);
+    if(form.id==='issue-ticket-form')await issueTurn(form);
     if(form.id==='admin-login'){state.adminKey=new FormData(form).get('key');await loadAdmin();toast('Consola de prueba habilitada.');}
     if(form.id==='verify-form')await verifyQr(form);
     if(form.dataset.action==='admin-update')await updateAdmin(form);
@@ -244,11 +367,12 @@ document.addEventListener('submit',async event=>{
   finally{state.busy=false;if(submit)submit.disabled=false;}
 });
 window.addEventListener('hashchange',()=>{render();window.scrollTo({top:0,behavior:'instant'});});
-window.addEventListener('offline',()=>{state.online=false;state.socket?.close();render();toast('No hay conexión. El pase QR guardado sigue disponible.','danger');});
-window.addEventListener('online',async()=>{state.online=true;render();try{await refreshMe();toast('Conexión restablecida.');}catch{toast('No se pudo sincronizar con el servidor.','danger');}});
+window.addEventListener('offline',()=>{state.online=false;state.socket?.close();render();toast('No hay conexión. Puedes guardar tu pre-registro.','danger');});
+window.addEventListener('online',async()=>{state.online=true;render();if(draft.pending){await syncRegistration();return;}try{await refreshMe();toast('Conexión restablecida.');}catch{toast('No se pudo sincronizar con el servidor.','danger');}});
 (async function init(){
   try{state.offlineTurn=await loadOfflineTicket();}catch(e){console.warn('IndexedDB:',e);}
   state.loading=false;render();
   if('serviceWorker' in navigator){try{await navigator.serviceWorker.register('/sw.js',{scope:'/'});}catch(e){console.warn('Service Worker:',e);}}
-  if(state.online){try{await refreshMe();}catch(e){console.warn('Servidor no disponible:',e);}}
+  if(state.online&&draft.pending)await syncRegistration();
+  else if(state.online){try{await refreshMe();}catch(e){console.warn('Servidor no disponible:',e);}}
 })();

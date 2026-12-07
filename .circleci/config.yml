@@ -1,0 +1,45 @@
+version: 2.1
+
+jobs:
+  test-and-package:
+    docker:
+      - image: cimg/node:24.21.0
+    environment:
+      DEMO_MODE: "true"
+    steps:
+      - checkout
+      - run:
+          name: Install dependencies and run tests
+          command: |
+            if [ -f FilaCero-PWA/package-lock.json ]; then cd FilaCero-PWA
+            elif [ -f FilaCero/package-lock.json ]; then cd FilaCero; fi
+            npm ci --no-audit --no-fund
+            npm run check
+            npm test
+      - run:
+          name: Package and smoke-test FilaCero
+          command: |
+            if [ -f FilaCero-PWA/package-lock.json ]; then cd FilaCero-PWA
+            elif [ -f FilaCero/package-lock.json ]; then cd FilaCero; fi
+            mkdir -p /tmp/filacero-delivery
+            archive=/tmp/filacero-delivery/filacero-pwa.tar.gz
+            files=(server web package.json package-lock.json)
+            if [ -d db ]; then files+=(db); fi
+            tar -czf "$archive" "${files[@]}"
+            staging=$(mktemp -d)
+            tar -xzf "$archive" -C "$staging"
+            cd "$staging"
+            npm ci --omit=dev --no-audit --no-fund
+            HOST=127.0.0.1 PORT=3100 node server/index.mjs &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:3100/ > /dev/null
+            curl --fail --silent --show-error http://127.0.0.1:3100/sw.js > /dev/null
+      - store_artifacts:
+          path: /tmp/filacero-delivery/filacero-pwa.tar.gz
+          destination: filacero-pwa.tar.gz
+
+workflows:
+  filacero:
+    jobs:
+      - test-and-package

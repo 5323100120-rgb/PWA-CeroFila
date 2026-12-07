@@ -1,0 +1,36 @@
+name: FilaCero PWA CI/CD
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: FilaCero
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - name: Package and verify delivery
+        run: |
+          tar -czf filacero-pwa.tar.gz server web db package.json package-lock.json
+          staging=$(mktemp -d)
+          tar -xzf filacero-pwa.tar.gz -C "$staging"
+          cd "$staging"
+          npm ci --omit=dev --no-audit --no-fund
+          DEMO_MODE=true HOST=127.0.0.1 PORT=3100 node server/index.mjs &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:3100/api/health
+          curl --fail --silent --show-error http://127.0.0.1:3100/sw.js > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filacero-pwa
+          path: FilaCero/filacero-pwa.tar.gz
+          if-no-files-found: error

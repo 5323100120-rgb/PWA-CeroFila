@@ -45,3 +45,6 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 CREATE INDEX IF NOT EXISTS idx_turns_code ON turns(code);
 CREATE INDEX IF NOT EXISTS idx_turns_clinic_status ON turns(clinic,status,created_at);
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_turns_pending_schedule ON turns(scheduled_at)
+  WHERE status = 'En espera' AND scheduled_at IS NOT NULL;

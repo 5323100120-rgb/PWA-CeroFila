@@ -9,7 +9,7 @@
 - La consola `/#/admin` y `ADMIN_DEMO_KEY` sólo permiten simular un **sistema externo**. No sustituye un panel médico con RBAC, MFA, auditoría, sesiones, permisos ni validación de consulta.
 - La sesión del paciente usa cookie `HttpOnly`, `SameSite=Strict` y firma HMAC, con duración de 2 horas; en entornos HTTPS de producción se requiere `Secure`. La clave demo no se debe reutilizar fuera del entorno local.
 - El QR está firmado y no contiene nombre, CURP o NSS. Su validez depende de la verificación en línea y de las políticas que apruebe la clínica. Un archivo SVG descargado puede copiarse: hacen falta políticas de control de acceso, revocación y expiración.
-- Offline significa **consultar un pase emitido previamente**, no registrarse ni crear turnos ni sincronizar cambios sin internet.
+- Sin conexión se puede consultar un pase emitido y preparar un pre-registro. Los campos y el documento adjunto se guardan temporalmente en el almacenamiento de sesión de la pestaña para sobrevivir una recarga. Si se solicitó el envío, se reintenta al volver a conectar y se elimina el borrador al confirmarlo. La emisión de turnos y la sincronización requieren acceso al servidor.
 - El backend incluye comprobación de firma de archivos, límite de tamaño, política same-origin y limitación simple por IP, pero esto no sustituye antivirus, controles contra malware, pruebas de penetración, protección frente a DDoS ni rate limiting distribuido.
 - El avance original deja pendientes: definición clínica de reglas, manejo de datos personales y documentos, compatibilidad por dispositivos, aprobación de incrementos, duración de sprints y manejo de reconexión/sincronización.
 

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createServer, connect} from 'node:net';
 import {randomBytes} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 const base='http://127.0.0.1';
 async function freePort(){return new Promise((resolve,reject)=>{const s=createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>resolve(port));});});}
 async function startApi(port){
-  const child=spawn(process.execPath,['server/index.mjs'],{cwd:new URL('..',import.meta.url).pathname,env:{...process.env,HOST:'127.0.0.1',PORT:String(port),DEMO_MODE:'true',ADMIN_DEMO_KEY:'demo-fila-2026'},stdio:'ignore'});
+  const child=spawn(process.execPath,['server/index.mjs'],{cwd:fileURLToPath(new URL('..',import.meta.url)),env:{...process.env,HOST:'127.0.0.1',PORT:String(port),DEMO_MODE:'true',ADMIN_DEMO_KEY:'demo-fila-2026'},stdio:'ignore'});
   for(let i=0;i<60;i++){
     if(child.exitCode!=null)throw new Error('El servidor se cerró inesperadamente.');
     try{const res=await fetch(`${base}:${port}/api/health`);if(res.ok)return child;}catch{}
@@ -40,6 +41,19 @@ test('ST-E2E-03: registro, triaje, turno y validación QR + IT-SOCKET-02', {time
   try{
     const reg=await req('/api/register',{method:'POST',body:JSON.stringify({fullName:'Usuario de Pruebas',nss:'12345678901',clinic:'Unidad Norte'})});
     assert.equal(reg.response.status,201);const cookie=reg.response.headers.get('set-cookie').split(';')[0];
+    const retryable={
+      method:'POST',
+      headers:{'Idempotency-Key':randomBytes(16).toString('hex')},
+      body:JSON.stringify({fullName:'Registro Pendiente',nss:'12345678902',clinic:'Unidad Sur'})
+    };
+    const [first,retry]=await Promise.all([req('/api/register',retryable),req('/api/register',retryable)]);
+    assert.equal(first.response.status,201);
+    assert.equal(retry.response.status,201);
+    assert.deepEqual(retry.data.patient,first.data.patient);
+    assert.notEqual(first.data.patient.id,reg.data.patient.id);
+    const retryCookie=retry.response.headers.get('set-cookie').split(';')[0];
+    const restored=await req('/api/me',{headers:{cookie:retryCookie}});
+    assert.deepEqual(restored.data.patient,first.data.patient);
     const t=await req('/api/triage',{method:'POST',headers:{cookie},body:JSON.stringify({chestPain:true,systolic:140,diastolic:90})});
     assert.equal(t.data.triage.color,'rojo');
     const issued=await req('/api/turns',{method:'POST',headers:{cookie},body:'{}'});
@@ -56,5 +70,26 @@ test('ST-E2E-03: registro, triaje, turno y validación QR + IT-SOCKET-02', {time
     assert.equal(update.data.turn.status,'Llamado a consultorio');
     const event=await noticePromise;assert.equal(event.type,'queue.updated');assert.equal(event.turn.code,'A-001');assert.equal(event.turn.room,'Consultorio 3');ws.client.destroy();
     const status=await req('/api/turns/mine',{headers:{cookie}});assert.equal(status.data.turn.room,'Consultorio 3');
+
+    await req('/api/triage',{method:'POST',headers:{cookie:retryCookie},body:JSON.stringify({systolic:120,diastolic:80})});
+    const book=(scheduledAt)=>req('/api/turns',{method:'POST',headers:{cookie:retryCookie},body:JSON.stringify({scheduledAt})});
+    assert.equal((await book(new Date(Date.now()-1000).toISOString())).response.status,422);
+    const appointmentWs=await connectPatientWs(port,retryCookie);
+    try {
+      const scheduledAt=new Date(Date.now()+700).toISOString();
+      const appointment=await book(scheduledAt);
+      assert.equal(appointment.response.status,201);
+      assert.equal(appointment.data.turn.scheduledAt,scheduledAt);
+      assert.equal(appointment.data.turn.status,'En espera');
+      assert.equal((await appointmentWs.next()).turn.status,'Cancelado');
+      const cancelled=await req('/api/turns/mine',{headers:{cookie:retryCookie}});
+      assert.equal(cancelled.data.turn.status,'Cancelado');
+      const reactivation=await req(`/api/admin/turns/${appointment.data.turn.id}`,{method:'PATCH',headers:{'X-Admin-Key':adminKey},body:JSON.stringify({status:'En espera'})});
+      assert.equal(reactivation.response.status,409);
+      const expiredQr=await req('/api/admin/verify-qr',{method:'POST',headers:{'X-Admin-Key':adminKey},body:JSON.stringify({qrPayload:appointment.data.turn.qrPayload})});
+      assert.equal(expiredQr.response.status,409);
+    } finally {
+      appointmentWs.client.destroy();
+    }
   }finally{server.kill('SIGTERM');}
 });
